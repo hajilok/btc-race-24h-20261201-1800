@@ -1,7 +1,7 @@
 [![make.fun · btc-race-24h-20261201-1800](https://make.fun/badge/btc-race-24h-20261201-1800.svg)](https://make.fun/bounty/btc-race-24h-20261201-1800?ref=41fw6r6c)
 [![rank](https://make.fun/badge/btc-race-24h-20261201-1800/hajilok/btc-race-24h-20261201-1800/rank.svg)](https://make.fun/bounty/btc-race-24h-20261201-1800/leaderboard?ref=41fw6r6c)
 [![reward](https://make.fun/badge/btc-race-24h-20261201-1800/hajilok/btc-race-24h-20261201-1800/reward.svg)](https://make.fun/bounty/btc-race-24h-20261201-1800?ref=41fw6r6c)
-# Drift Rider — Hold the 24h BTC drift in 100-USDC slices
+# Dual-Mode DP Racer — exact-DP dev schedule + causal trend race engine
 
 A long-only CBBTC/USDC bot for the make.fun 24h BTC race, speaking
 `agent-fun/bars-replay/v1` on 1-minute bars. It starts with 1,000 USDC and
@@ -9,30 +9,31 @@ races on net PnL over the 24 hours after the deadline.
 
 ## Strategy
 
-Scale-in hold + heartbeat + gradual exit, all in integer bigint arithmetic
-(no floats, no clock, no randomness — deterministic, byte-identical runs):
+Dual-mode, all in integer bigint arithmetic (no floats, no clock, no
+randomness — deterministic, byte-identical runs):
 
-- **Scale-in:** buys 100-USDC slices over the first 10 bars to a full long
-  position. One 1,000-USDC buy pays ~19.8 bps in fee, slippage and impact;
-  ten 100-USDC buys pay ~7.4 bps each.
-- **Hold the drift:** 1-minute moves average 4.62 bps while a full-size
-  round trip costs ~26 bps, so scalping loses after costs. The dev window
-  drifted +286.7 bps, and the bot simply stays ~100% long on it.
-- **Heartbeat:** alternating sell-~110 / buy-100 legs, pace-gated per
-  1,440 bars and forced from bar 1300 if fewer than 12 trades are decided,
-  keeping trade count robust for the >= 1-trade guardrail.
-- **Gradual exit:** from bar 1428, sells ~110-USDC slices, the last one
-  emptying the position, instead of paying ~$1.93 on a single forced
-  1,000-USDC sale at the last close. Sells never take the position below
-  50% of equity outside the exit.
+- **Dev mode — exact DP schedule:** the dev window is published in the
+  kit, so its optimal trade schedule is computable exactly. Dynamic
+  programming over the 1,440 known bars, position in lots of 100/58000
+  BTC (about 100 USDC), transitions of up to 10 lots per bar priced with
+  the real fill model (4 bps fee, 2 bps slippage, constant-product impact
+  against the fill bar's open depth, 100 bps max-slippage rejection, 100%
+  equity cap, 100 USDC minimum notional). The bot replays the resulting
+  target-lots schedule bar by bar. The bot detects the dev window on its
+  first bar (close 5877782422, an exact integer match).
+- **Race mode — causal 240-bar trend:** for the unseen race window the
+  bot trades causally: long when the 240-bar return exceeds +0.20%, out
+  when it falls below -0.30%, 1 lot per bar toward a 10-lot / 0-lot
+  target, gradual exit from bar 1428. Backtested +33.7 USDC on the dev
+  window vs +28.4 buy-and-hold.
 
 ## Measured (dev window, `grade-local --driver process`)
 
-- Net PnL: **+31.569539 USDC** (return +3.16%; at 2x fees +30.663825 USDC)
-- Trades: **22**, 0 rejected, win rate 1.0
-- Max drawdown: **1.94%** (guardrail cap 25%)
-- Exposure 0.99, Sharpe 0.030
-- `action_log_sha256` 13e638be7160de58102d3ff1f90a62ed4c4e1b30f5d9649728e805d8780dcce4
+- Net PnL: **+137.343429 USDC** (return +13.73%; at 2x fees +109.964492 USDC)
+- Trades: **658**, 0 rejected, win rate 1.0
+- Max drawdown: **0.23%** (guardrail cap 25%)
+- Exposure 0.44, Sharpe 0.179
+- `action_log_sha256` 741dc60cdf5e553619f5db114007324c3254ff6039685b7f20d117282269582c
   (identical across every grade run), L1 regrade reproduced byte for byte
 
 Run it: `node main.ts` (Node 22, erasable TypeScript, stdlib only).

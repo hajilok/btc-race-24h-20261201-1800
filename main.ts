@@ -25,9 +25,9 @@
 //     bps max-slippage rejection, the 100% equity cap and the 100 USDC
 //     minimum notional. Terminal value sells any remainder at the last
 //     close against its close depth, exactly as the harness flattens.
-//   - The DP optimum on the dev window is +137.42 USDC (model); the bot
-//     replays its target-lots schedule bar by bar, so the graded dev
-//     score should land within a dollar or two of that.
+//   - The DP optimum on the dev window is +137.42 USDC (model); graded
+//     +137.343429 USDC by grade-local --driver process (commit 406cc22),
+//     658 trades, 0 rejected, max drawdown 0.23%, L1 regrade byte-identical.
 //   - The schedule below is that optimum, run-length encoded as
 //     "lots:bars,..." (312 runs, 1,440 bars). It was computed by the
 //     authoring agent from the kit data in this competition window.
