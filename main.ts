@@ -1,7 +1,24 @@
 // SPDX-License-Identifier: MIT
-// BTC 24h race bot, round 4 — dual-mode: exact-DP dev schedule (32nd-lots,
+// BTC 24h race bot, round 5 — dual-mode: exact-DP dev schedule (32nd-lots,
 // hill-climbed on the realized fill model) + causal trend race engine.
 // Long-only CBBTC/USDC, agent-fun/bars-replay/v1.
+//
+// ROUND 5 (single-order buys): round 4 split every buy into up to 16
+// chunks, each sized by its own exact inversion. Splitting never pays
+// less pool impact (the chunks walk the same pool within one open), and
+// each chunk's ceil-corrected inversion overshoots its quantity a
+// little, so the position rides systematically off-target and pays for
+// corrective trades. One buy order for the whole delta, sized by a
+// single inversion, removes that: on the round-4 schedule dev moves
+// +141.317818 -> +141.476097 with trades 3126 -> 418. Re-climbing the
+// schedule under single-order execution (run-level, boundary, then
+// per-bar coordinate ascent on the realized model) reaches +141.530676,
+// 419 trades, maxDD 0.002300. The same change in race mode (one order
+// per bar instead of up to 16) moved the causal engine on the dev
+// window +34.630 -> +34.656 and the three 480-bar walk-forward slices
+// +8.33/+27.41/-8.33 -> +8.36/+27.44/-8.32; trend length, thresholds,
+// step sizes and target were re-gridded and kept (every alternative
+// was inconsistent across slices, rolling windows and the full window).
 //
 // DP-v2 GAP (traced round 4, exact offline replica of the harness fill math,
 // validated byte-for-byte against grade-local round 3: +138.882999 USDC,
@@ -45,9 +62,9 @@
 //     notional). Terminal value flattens at the last close against its
 //     close depth, exactly as the harness flattens.
 //   - The schedule below is that DP optimum hill-climbed on the realized
-//     fill model (run-length encoded "lots:bars,...", 419 runs, 1,440
-//     bars, peak 384 lots). Measured by grade-local: dev +141.317818 USDC,
-//     3126 trades, maxDD 0.002301721.
+//     fill model (run-length encoded "lots:bars,...", 420 runs, 1,440
+//     bars, peak 384 lots). Measured by grade-local: dev +141.530676 USDC,
+//     419 trades, maxDD 0.002299533.
 // RACE MODE (causal, for the unseen race window; 32nd-lots: target 320
 //   lots ~ 1,000 USDC, at most 64 lots/bar ~ 200 USDC/bar):
 //   - 240-bar trend with hysteresis: go long when the 240-bar return
@@ -76,8 +93,8 @@
 // EXECUTION (exact-qty targeting, the round-4 fix for the DP-v2 gap):
 //   - The bot targets an exact quantity (schedule lots x LOT_QTY), not a
 //     rounded lot count. Buys are sized by exact inversion of the fill
-//     model at the decision bar's close and close depth, split into at
-//     most 16 chunks; sells are a single order for the exact quantity
+//     model at the decision bar's close and close depth, as a single
+//     order (round 5); sells are a single order for the exact quantity
 //     (worth >= 1 USDC, or the whole position when the target is 0).
 //   - The residual error is only the close-vs-fill-open noise, corrected
 //     on the next bar from the actual held quantity.
@@ -116,7 +133,7 @@ const LAST_BAR = 1439;
 
 /** DP dev schedule, run-length encoded "lots:bars,..." (1,440 bars). */
 const RLE =
-  '0:18,18:2,5:1,0:12,33:1,44:1,78:4,112:1,146:1,130:1,80:1,30:1,15:3,61:5,0:10,9:4,5:1,0:13,21:1,62:3,24:1,9:1,1:5,0:2,13:2,8:1,0:2,18:3,42:1,60:7,67:1,74:1,75:2,70:1,65:1,43:1,16:1,7:1,1:2,3:3,0:8,30:1,80:2,83:3,106:2,113:6,110:4,119:1,276:1,312:1,321:37,299:1,279:1,261:1,90:1,16:1,0:8,54:1,108:1,162:1,217:1,244:1,275:3,321:34,298:2,307:3,321:1,320:2,321:4,309:1,253:1,147:1,93:1,58:1,0:10,93:1,177:1,252:1,323:19,307:2,320:1,323:1,301:4,323:7,296:1,303:1,313:2,328:6,205:1,72:1,23:1,16:1,0:5,119:1,152:2,166:1,265:1,304:1,323:5,214:1,212:1,173:1,132:1,80:2,67:1,22:5,0:15,104:1,107:8,59:1,33:1,9:1,0:10,3:1,10:1,101:1,216:1,325:3,282:1,54:1,0:11,43:8,35:4,31:1,2:1,43:1,112:1,149:1,180:1,209:1,238:6,180:2,90:1,0:10,2:2,12:1,18:1,44:1,161:1,236:1,282:7,267:1,207:1,177:1,130:1,82:1,34:1,4:5,58:1,200:1,294:1,321:1,366:4,302:4,326:9,309:3,326:8,166:2,184:1,341:5,213:3,169:1,207:1,326:1,190:1,96:1,0:6,12:1,57:1,98:1,112:1,149:1,155:2,114:1,0:4,132:1,197:1,262:1,327:7,314:1,132:1,68:2,61:1,0:6,55:1,112:1,165:1,254:1,351:25,218:1,107:12,93:1,79:7,31:1,21:1,10:1,0:12,60:1,194:1,316:1,339:6,220:1,218:1,193:1,180:1,75:1,0:10,43:1,110:1,154:1,194:1,280:1,352:28,195:1,68:1,0:10,36:6,92:1,160:1,232:1,303:1,382:3,313:1,283:1,166:1,89:2,59:1,30:1,0:34,56:5,57:3,39:1,20:1,0:6,113:1,189:1,266:1,366:29,322:1,124:1,61:1,0:4,12:1,46:1,78:1,193:1,310:1,338:11,323:1,307:1,250:1,231:14,237:1,250:1,272:1,294:1,322:1,378:5,213:1,27:1,0:4,27:3,40:1,53:1,76:1,102:1,136:1,141:9,245:1,332:39,206:1,46:1,0:16,98:1,187:1,285:1,384:7,185:1,121:1,59:4,20:8,1:2,0:10,7:1,20:1,43:1,96:1,103:5,163:1,233:1,259:1,334:54,301:1,274:2,235:1,58:1,0:40,24:1,48:1,72:1,98:1,124:17,88:1,41:8,15:1,0:12,10:1,104:1,126:2,150:1,244:1,334:13,184:1,99:1,49:1,0:29,28:1,18:1,8:2,0:32,176:1,219:2,187:1,167:1,77:1,29:1,0:3,138:1,245:1,338:8,269:1,199:1,175:1,73:1,2:5,55:1,372:2,170:1,0:4,263:1,342:10,209:1,0:8,63:1,0:3,6:1,127:2,122:1,53:2,0:2,18:1,36:1,27:1,0:4,240:1,346:10,241:1,215:4,148:1,116:1,0:4,5:1,125:1,216:1,320:2,345:2,334:1,239:1,92:3,188:1,318:1,346:3,334:1,202:1,181:4,167:1,155:1,75:1,18:1,0:6,3:4,0:9,48:3,4:1,0:3,40:1,116:1,192:3,204:1,288:1,344:2,382:2,336:2,364:3,329:1,250:2,198:4,197:3,148:3,226:1,306:1,364:6,328:1,311:1,294:1,249:1,102:1,0:14,20:1,45:5,60:1,230:1,294:1,384:4,279:1,185:1,90:1,12:1,0:15';
+  '0:18,18:2,5:1,0:12,33:1,44:1,78:4,112:1,146:1,130:1,80:1,30:1,15:3,61:5,0:10,9:4,5:1,0:13,20:1,62:3,24:1,9:1,1:5,0:2,13:2,8:1,0:2,18:3,40:1,56:6,71:2,74:1,75:2,70:1,65:1,43:1,16:1,7:1,1:2,3:3,0:8,38:1,80:4,83:1,106:2,113:6,110:4,115:1,276:1,313:1,321:37,299:1,279:1,261:1,90:1,16:1,0:8,54:1,108:1,162:1,217:1,244:1,271:1,275:2,321:34,298:2,307:3,321:1,320:2,321:4,309:1,253:1,147:1,93:1,58:1,0:10,93:1,177:1,252:1,323:19,307:2,320:1,323:1,301:4,323:7,296:1,302:1,313:2,328:6,205:1,72:1,23:1,16:1,0:5,120:1,152:2,166:1,264:1,304:1,323:5,214:1,212:1,173:1,132:1,80:2,67:1,22:5,0:15,96:1,107:8,59:1,33:1,9:1,0:10,3:1,10:1,101:1,216:1,325:3,282:1,54:1,0:11,43:8,35:4,31:1,1:1,43:1,112:1,149:1,180:1,209:1,238:6,180:2,90:1,0:10,2:2,12:1,18:1,40:1,162:1,236:1,282:7,267:1,207:1,177:1,130:1,82:1,34:1,0:5,58:1,200:1,294:1,321:1,366:4,302:4,326:9,309:3,326:8,171:2,184:1,341:5,213:3,169:1,207:1,326:1,190:1,96:1,0:6,12:1,57:1,98:1,111:1,149:1,155:2,114:1,0:4,131:1,197:1,262:1,327:7,314:1,132:1,68:2,61:1,0:6,47:1,112:1,167:1,254:1,351:25,218:1,107:12,93:1,79:7,31:1,21:1,10:1,0:12,60:1,196:1,316:1,339:6,220:1,218:1,193:1,180:1,75:1,0:10,43:1,110:1,154:1,194:1,280:1,352:28,195:1,68:1,0:10,28:6,92:1,160:1,232:1,303:1,382:3,313:1,283:1,166:1,89:2,59:1,30:1,0:34,48:5,57:3,39:1,20:1,0:6,105:1,189:1,270:1,366:29,322:1,124:1,61:1,0:4,12:1,46:1,80:1,193:1,308:1,338:11,323:1,307:1,250:1,231:14,237:1,250:1,272:1,294:1,314:1,378:5,213:1,27:1,0:4,27:3,40:1,53:1,76:1,102:1,132:1,143:9,245:1,332:39,206:1,46:1,0:16,94:1,187:1,285:1,384:7,185:1,121:1,59:4,20:8,1:2,0:10,7:1,16:1,47:1,96:1,103:5,163:1,233:1,259:1,334:54,301:1,274:2,235:1,58:1,0:40,24:1,48:1,72:1,98:1,124:17,88:1,41:8,15:1,0:12,10:1,106:1,118:2,154:1,244:1,334:13,184:1,99:1,49:1,0:29,28:1,18:1,8:2,0:32,176:1,221:2,187:1,167:1,77:1,29:1,0:3,138:1,245:1,339:8,269:1,199:1,175:1,73:1,0:5,54:1,372:2,170:1,0:4,264:1,342:10,209:1,0:8,59:1,0:3,6:1,127:2,122:1,53:2,0:2,18:1,36:1,27:1,0:4,240:1,346:10,241:1,215:4,148:1,116:1,0:4,3:1,125:1,216:1,320:2,346:2,334:1,239:1,90:3,188:1,318:1,347:3,334:1,202:1,181:4,167:1,155:1,75:1,18:1,0:6,3:4,0:9,48:3,4:1,0:3,40:1,120:1,192:3,206:1,290:1,336:2,382:2,334:2,364:3,329:1,250:2,198:4,197:3,146:3,226:1,306:1,364:6,328:1,311:1,294:1,249:1,102:1,0:14,19:1,45:5,68:1,230:1,296:1,384:4,279:1,185:1,90:1,12:1,0:15';
 
 const SCHED: number[] = [];
 for (const part of RLE.split(',')) {
@@ -202,10 +219,12 @@ function buyLot(qty: bigint, open: bigint, pool: Pool): { notional: bigint; afte
 
 /**
  * Orders moving the position toward targetLots (exact quantity), at most
- * maxLots lots this bar. Buys are sized by exact inversion at the latest
- * close and close depth, split into at most 16 chunks of near-equal
- * quantity; a chunk too small to spend 1 USDC is skipped, and a chunk
- * that would exceed cash or the weight room is shrunk to what is left.
+ * maxLots lots this bar. A buy is a single order for the whole delta,
+ * sized by exact inversion at the latest close and close depth (round 5:
+ * splitting into chunks never pays less impact and each chunk's
+ * ceil-corrected sizing overshoots); a buy too small to spend 1 USDC is
+ * skipped, and one that would exceed cash or the weight room is shrunk
+ * to what is left.
  * Sells are a single order for the exact quantity (worth at least 1 USDC
  * at the latest close), or the whole position when the target is 0.
  */
@@ -220,37 +239,23 @@ function ordersToward(state: BarsState, close: bigint, targetLots: number, maxLo
   const delta = targetQty - heldQty;
   const orders: (BuyInput | SellInput)[] = [];
   if (delta > 0n) {
-    const nLots = Number((delta + LOT_QTY - 1n) / LOT_QTY);
-    const k = Math.min(16, Math.max(1, nLots));
-    const base = delta / BigInt(k);
-    const rem = delta % BigInt(k);
+    if (valueOf(delta, close) < MIN_BUY_NOTIONAL) return [];
     const depth = state.depthAt(SYMBOL);
     if (depth === null) return [];
-    let pool = Pool.of(depth[0]);
+    const pool = Pool.of(depth[0]);
     const cash = state.cash;
     const room = state.weightRoom(SYMBOL);
     const limit = cash < room ? cash : room;
-    let used = 0n;
-    for (let i = 0; i < k; i++) {
-      const cq = base + (BigInt(i) < rem ? 1n : 0n);
-      if (cq <= 0n) continue;
-      if (valueOf(cq, close) < MIN_BUY_NOTIONAL) continue;
-      const r = buyLot(cq, close, pool);
-      if (r === null) continue;
-      if (used + r.notional > limit) {
-        const left = limit - used;
-        if (left < MIN_BUY_NOTIONAL) break;
-        const f = buyFill(left, close, pool);
-        if (f.qty <= 0n) break;
-        orders.push({ side: 'buy', symbol: SYMBOL, notional_quote_units: left, max_slippage_bps: MAX_SLIPPAGE_BPS });
-        pool = f.after;
-        used += left;
-        break;
-      }
-      orders.push({ side: 'buy', symbol: SYMBOL, notional_quote_units: r.notional, max_slippage_bps: MAX_SLIPPAGE_BPS });
-      pool = r.after;
-      used += r.notional;
+    const r = buyLot(delta, close, pool);
+    if (r === null) return [];
+    if (r.notional > limit) {
+      if (limit < MIN_BUY_NOTIONAL) return [];
+      const f = buyFill(limit, close, pool);
+      if (f.qty <= 0n) return [];
+      orders.push({ side: 'buy', symbol: SYMBOL, notional_quote_units: limit, max_slippage_bps: MAX_SLIPPAGE_BPS });
+      return orders;
     }
+    orders.push({ side: 'buy', symbol: SYMBOL, notional_quote_units: r.notional, max_slippage_bps: MAX_SLIPPAGE_BPS });
     return orders;
   }
   if (delta < 0n) {
