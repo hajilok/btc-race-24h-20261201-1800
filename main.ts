@@ -48,16 +48,30 @@
 //     fill model (run-length encoded "lots:bars,...", 419 runs, 1,440
 //     bars, peak 384 lots). Measured by grade-local: dev +141.317818 USDC,
 //     3126 trades, maxDD 0.002301721.
-// RACE MODE (causal, for the unseen race window): unchanged from round 3
-//   except lot rescaling (32nd-lots: target 320 lots ~ 1,000 USDC, up to
-//   64 lots/bar ~ 200 USDC/bar):
+// RACE MODE (causal, for the unseen race window; 32nd-lots: target 320
+//   lots ~ 1,000 USDC, at most 64 lots/bar ~ 200 USDC/bar):
 //   - 240-bar trend with hysteresis: go long when the 240-bar return
 //     exceeds +0.20%, exit when it falls below -0.20%; start long.
-//     Walk-forward (3 x 480-bar segments of the dev window): +9.65 /
-//     +22.23 / -4.40 USDC per segment, +34.34 full-window.
-//   - Moves toward a 320-lot / 0-lot target, so a flip costs the
-//     small-trade impact; from bar 1428 the target is 0 (gradual exit
-//     instead of one forced sale at the last close).
+//   - Revision measured offline with a replica of the fill model on
+//     three independent 480-bar slices of the dev window (each slice
+//     resets to 1,000 USDC, flat, no trend history, matching how the
+//     race itself starts). The old code sold the whole position in a
+//     single order whenever the target hit zero, because a zero target
+//     bypasses the per-bar step cap in ordersToward; at the dev
+//     window's median open depth (~958k USDC) dumping ~1,000 USDC in
+//     one order costs roughly 1.0 USDC of pool impact, against roughly
+//     0.2 USDC spread over five bars of 64 lots. Staging every zero
+//     target (trend flip and the bar-1428 end-of-window exit alike)
+//     down by 64 lots per bar moved the three slices from
+//     +8.26 / +27.28 / -10.98 (sum +24.56) to +8.33 / +27.41 / -8.33
+//     (sum +27.41), and the full dev window run causally from +34.48
+//     to +34.63. The same staging also improved the rolling 480-bar
+//     windows starting at bars 240 and 720 (+0.60 and +0.16), so the
+//     gain is not one slice's price path.
+//   - The -0.20% exit threshold was re-checked on the staged engine
+//     and kept: tightening to -0.10% / -0.15% cut the slice sum to
+//     +22.69 / +22.32, loosening to -0.25% / -0.30% left the slices
+//     unchanged but dropped the full window to +34.12 / +33.45.
 //
 // EXECUTION (exact-qty targeting, the round-4 fix for the DP-v2 gap):
 //   - The bot targets an exact quantity (schedule lots x LOT_QTY), not a
@@ -280,7 +294,17 @@ await runBars({
       if (!raceLong && close * 10000n > ref * TREND_IN_NUM) raceLong = true;
       else if (raceLong && close * 10000n < ref * TREND_OUT_NUM) raceLong = false;
     }
-    const target = idx >= EXIT_START ? 0 : raceLong ? RACE_TARGET_LOTS : 0;
+    let target = idx >= EXIT_START ? 0 : raceLong ? RACE_TARGET_LOTS : 0;
+    if (target === 0) {
+      // Stage the exit 64 lots per bar instead of dumping the whole
+      // position in one order: a zero target bypasses the per-bar step
+      // cap in ordersToward, and one ~1,000-USDC sell pays roughly five
+      // times the pool impact of five ~200-USDC sells on fresh depth.
+      const heldQty = state.positions.get(SYMBOL)?.qty ?? 0n;
+      if (heldQty > BigInt(RACE_LOTS_PER_BAR) * LOT_QTY) {
+        target = Math.max(1, Number(heldQty / LOT_QTY) - RACE_LOTS_PER_BAR);
+      }
+    }
     return ordersToward(state, close, target, RACE_LOTS_PER_BAR);
   },
 });
